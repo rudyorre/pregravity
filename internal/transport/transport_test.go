@@ -174,4 +174,15 @@ func TestTelegramSendReplyHTMLFallbackAndReplyParameters(t *testing.T) {
 	if r0["type"] != "emoji" || r0["emoji"] != "🎉" {
 		t.Fatalf("unexpected reaction item: %#v", r0)
 	}
+
+	// Verify redactToken strips bot token from transport errors.
+	bot.token = "123456:SECRET_TOKEN_XYZ"
+	bot.apiBase = "http://127.0.0.1:1"
+	_, err := bot.getUpdates(context.Background(), 0)
+	if err == nil {
+		t.Fatal("expected network error against closed port")
+	}
+	if strings.Contains(err.Error(), "SECRET_TOKEN_XYZ") {
+		t.Fatalf("bot token leaked in error: %v", err)
+	}
 }

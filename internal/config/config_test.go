@@ -23,6 +23,16 @@ func TestValidateFailClosedSecurity(t *testing.T) {
 		t.Fatalf("expected valid telegram config with allowlist: %v", err)
 	}
 
+	// Telegram backend must be "", "api", or "agy".
+	cfg.Telegram.Backend = "invalid"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected error for invalid telegram.backend")
+	}
+	cfg.Telegram.Backend = "agy"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected telegram.backend=agy to be valid: %v", err)
+	}
+
 	// HTTP binding to non-loopback must be rejected.
 	cfg.HTTP.Enabled = true
 	cfg.HTTP.Listen = "0.0.0.0:8787"

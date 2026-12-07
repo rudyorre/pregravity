@@ -27,6 +27,7 @@ type TelegramConfig struct {
 	Enabled        bool    `json:"enabled"`
 	AllowedChatIDs []int64 `json:"allowed_chat_ids"`
 	PollTimeoutSec int     `json:"poll_timeout_sec"`
+	Backend        string  `json:"backend,omitempty"` // "api" (default) or "agy" (confined Antigravity CLI stream-json)
 }
 
 // NotifyConfig configures optional push notification delivery (ntfy or webhook).
@@ -43,12 +44,16 @@ type HTTPConfig struct {
 	Listen  string `json:"listen"`
 }
 
-// AntigravityConfig stores metadata used to build handoff instructions.
-// Pregravity never invokes Antigravity OAuth or proxies subscription tokens.
+// AntigravityConfig stores metadata used to build handoff instructions and, when
+// telegram.backend is "agy", to drive the unmodified Antigravity CLI harness via stream-json.
+// Pregravity never extracts OAuth tokens or proxies Antigravity credentials directly.
 type AntigravityConfig struct {
 	DashboardURL string `json:"dashboard_url"`
 	InstanceName string `json:"instance_name"`
 	PickupSkill  string `json:"pickup_skill"`
+	Binary       string `json:"binary,omitempty"`           // path to agy binary (auto-detected if empty)
+	Model        string `json:"model,omitempty"`            // model slug for agy backend (default: gemini-4-hydrogen-medium)
+	TurnTimeout  int    `json:"turn_timeout_sec,omitempty"` // per-turn timeout for agy backend (default: 120s)
 }
 
 // QuotaConfig controls client-side Gemini API free-tier / daily budget tracking.
@@ -75,27 +80,27 @@ func (q QuotaConfig) LimitForModel(model string) int {
 
 // Config is the top-level Pregravity configuration.
 type Config struct {
-	DataDir          string            `json:"data_dir"`
-	Timezone         string            `json:"timezone"`
-	Model            string            `json:"model"`
-	FallbackModels   []string          `json:"fallback_models,omitempty"`
-	APIBaseURL       string            `json:"api_base_url"`
-	MaxHistoryTurns  int               `json:"max_history_turns"`
-	MaxToolRounds    int               `json:"max_tool_rounds"`
-	RequestTimeout   int               `json:"request_timeout_sec"`
-	DueLeadMinutes   int               `json:"due_lead_minutes"`
-	Persona          string            `json:"persona"`
-	Quota            QuotaConfig       `json:"quota"`
-	Antigravity      AntigravityConfig `json:"antigravity"`
-	Telegram         TelegramConfig    `json:"telegram"`
-	Notify           NotifyConfig      `json:"notify"`
+	DataDir          string             `json:"data_dir"`
+	Timezone         string             `json:"timezone"`
+	Model            string             `json:"model"`
+	FallbackModels   []string           `json:"fallback_models,omitempty"`
+	APIBaseURL       string             `json:"api_base_url"`
+	MaxHistoryTurns  int                `json:"max_history_turns"`
+	MaxToolRounds    int                `json:"max_tool_rounds"`
+	RequestTimeout   int                `json:"request_timeout_sec"`
+	DueLeadMinutes   int                `json:"due_lead_minutes"`
+	Persona          string             `json:"persona"`
+	Quota            QuotaConfig        `json:"quota"`
+	Antigravity      AntigravityConfig  `json:"antigravity"`
+	Telegram         TelegramConfig     `json:"telegram"`
+	Notify           NotifyConfig       `json:"notify"`
 	HTTP             HTTPConfig         `json:"http"`
 	Schedules        []Schedule         `json:"schedules"`
 	MCPServers       []mcp.ServerConfig `json:"mcp_servers,omitempty"`
 	GeminiAPIKey     string             `json:"-"`
-	TelegramBotToken string            `json:"-"`
-	NtfyToken        string            `json:"-"`
-	HTTPToken        string            `json:"-"`
+	TelegramBotToken string             `json:"-"`
+	NtfyToken        string             `json:"-"`
+	HTTPToken        string             `json:"-"`
 }
 
 // DefaultConfigDir returns ~/.config/pregravity.
@@ -154,6 +159,8 @@ func Default() *Config {
 			DashboardURL: "https://antigravity.google.com",
 			InstanceName: "devbox",
 			PickupSkill:  "/pickup",
+			Model:        "gemini-4-hydrogen-medium",
+			TurnTimeout:  120,
 		},
 		Telegram: TelegramConfig{
 			Enabled:        false,
@@ -272,6 +279,14 @@ func Load(path string) (*Config, error) {
 	if cfg.Antigravity.PickupSkill == "" {
 		cfg.Antigravity.PickupSkill = "/pickup"
 	}
+	cfg.Antigravity.Binary = expandHome(strings.TrimSpace(cfg.Antigravity.Binary))
+	if strings.TrimSpace(cfg.Antigravity.Model) == "" {
+		cfg.Antigravity.Model = "gemini-4-hydrogen-medium"
+	}
+	if cfg.Antigravity.TurnTimeout <= 0 {
+		cfg.Antigravity.TurnTimeout = 120
+	}
+	cfg.Telegram.Backend = strings.ToLower(strings.TrimSpace(cfg.Telegram.Backend))
 
 	// Load secrets exclusively from environment variables.
 	cfg.GeminiAPIKey = firstEnv("PREGRAVITY_GEMINI_API_KEY", "GEMINI_API_KEY")
@@ -319,6 +334,11 @@ func (c *Config) Validate() error {
 		if len(c.Telegram.AllowedChatIDs) == 0 {
 			return errors.New("telegram.enabled is true, but telegram.allowed_chat_ids is empty (fail-closed for security)")
 		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Telegram.Backend)) {
+	case "", "api", "agy":
+	default:
+		return fmt.Errorf("invalid telegram.backend %q (expected \"api\" or \"agy\")", c.Telegram.Backend)
 	}
 	if c.HTTP.Enabled {
 		host := c.HTTP.Listen

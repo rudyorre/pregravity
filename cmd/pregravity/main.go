@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"pregravity/internal/agy"
 	"pregravity/internal/assistant"
 	"pregravity/internal/config"
 	"pregravity/internal/cron"
@@ -110,7 +111,7 @@ Commands:
   handoffs        Manage Antigravity handoffs directly (list | create | show | done)
   quota           Show Gemini API usage/freebie quota & Antigravity sub quota (or set-limit <N>)
   gtasks          Google Tasks CLI & setup (auth | enable | backup | lists | list | create-list | add | complete | reopen | move)
-  mcp             Run built-in MCP stdio servers (e.g. 'pregravity mcp gtasks [--readonly]')
+  mcp             Run built-in MCP stdio servers ('pregravity mcp gravy' | 'pregravity mcp gtasks [--readonly]')
   install-skill   Install the Antigravity /pickup skill to ~/.gemini/config/skills/pickup/
   doctor          Verify config, secret file permissions, data dir, and agy remote-control
   version         Print version`)
@@ -200,11 +201,21 @@ func cmdInstallSkill() error {
 
 func cmdDaemon(configPath string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if configPath == "" {
+		configPath = config.DefaultConfigPath()
+	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
 	}
-	if cfg.GeminiAPIKey == "" {
+	needsGeminiAPI := cfg.HTTP.Enabled || (cfg.Telegram.Enabled && cfg.Telegram.Backend != "agy")
+	for _, s := range cfg.Schedules {
+		if s.Enabled {
+			needsGeminiAPI = true
+			break
+		}
+	}
+	if needsGeminiAPI && cfg.GeminiAPIKey == "" {
 		return errors.New("GEMINI_API_KEY is not set; add it to ~/.config/pregravity/env before starting the daemon")
 	}
 
@@ -244,7 +255,21 @@ func cmdDaemon(configPath string) error {
 	}
 
 	if cfg.Telegram.Enabled {
-		tg, err := transport.NewTelegramBot(cfg, st, asst, logger)
+		var tgHandler transport.ChatHandler = asst
+		tgBackend := cfg.Telegram.Backend
+		if tgBackend == "" {
+			tgBackend = "api"
+		}
+		if tgBackend == "agy" {
+			agyBridge, err := agy.NewBridge(cfg, st, configPath, "", logger)
+			if err != nil {
+				return fmt.Errorf("init telegram agy backend: %w", err)
+			}
+			defer agyBridge.Close()
+			tgHandler = agyBridge
+			logger.Info("telegram routed via confined agy backend", "model", cfg.Antigravity.Model)
+		}
+		tg, err := transport.NewTelegramBot(cfg, st, tgHandler, logger)
 		if err != nil {
 			return fmt.Errorf("init telegram: %w", err)
 		}
@@ -748,10 +773,21 @@ func cmdDoctor(configPath string) error {
 	}
 
 	if cfg.Telegram.Enabled {
+		backend := cfg.Telegram.Backend
+		if backend == "" {
+			backend = "api"
+		}
 		if cfg.TelegramBotToken == "" {
 			fmt.Println("[WAIT] Telegram enabled, but PREGRAVITY_TELEGRAM_BOT_TOKEN is empty")
 		} else {
-			fmt.Printf("[OK]   Telegram enabled (allowed_chat_ids=%v)\n", cfg.Telegram.AllowedChatIDs)
+			fmt.Printf("[OK]   Telegram enabled (backend=%s, allowed_chat_ids=%v)\n", backend, cfg.Telegram.AllowedChatIDs)
+		}
+		if backend == "agy" {
+			if bin, err := agy.ResolveBinary(cfg.Antigravity.Binary); err != nil {
+				fmt.Printf("[FAIL] Telegram agy backend: %v\n", err)
+			} else {
+				fmt.Printf("[OK]   Telegram agy backend ready (binary=%s, model=%s)\n", bin, cfg.Antigravity.Model)
+			}
 		}
 	} else {
 		fmt.Println("[INFO] Telegram transport disabled")
@@ -780,7 +816,7 @@ func cmdDoctor(configPath string) error {
 
 func cmdMCP(configPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pregravity mcp gtasks [--readonly]")
+		return errors.New("usage: pregravity mcp <gravy|gtasks> [flags]")
 	}
 	if configPath == "" {
 		configPath = config.DefaultConfigPath()
@@ -790,6 +826,18 @@ func cmdMCP(configPath string, args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "gravy":
+		st, err := store.Open(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		asst := assistant.New(cfg, st, nil, logger)
+		ctx := context.Background()
+		mcpMgr := mcp.NewManager(ctx, cfg.MCPServers, logger)
+		defer mcpMgr.Close()
+		asst.SetMCPManager(mcpMgr)
+		return asst.ServeStdioMCP(ctx, os.Stdin, os.Stdout)
 	case "gtasks":
 		fs := flag.NewFlagSet("mcp gtasks", flag.ContinueOnError)
 		readOnly := fs.Bool("readonly", false, "expose only read-only Google Tasks tools")
@@ -801,7 +849,7 @@ func cmdMCP(configPath string, args []string) error {
 		cli := gtasks.NewClient(credsPath, tokenPath, "")
 		return gtasks.ServeStdioMCP(context.Background(), cli, !*readOnly, os.Stdin, os.Stdout)
 	default:
-		return fmt.Errorf("unknown built-in mcp server %q (supported: gtasks)", args[0])
+		return fmt.Errorf("unknown built-in mcp server %q (supported: gravy, gtasks)", args[0])
 	}
 }
 

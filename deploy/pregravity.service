@@ -10,16 +10,16 @@ ExecStart=%h/.local/bin/pregravity daemon
 Restart=on-failure
 RestartSec=5s
 
-# Strict least-privilege hardening (Pregravity never needs shell or repo write access)
+# Least-privilege hardening (writes limited to Pregravity data dir + agy CLI state)
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%h/.local/share/pregravity
+ReadWritePaths=%h/.local/share/pregravity %h/.gemini/antigravity-cli
 LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
-MemoryMax=128M
+MemoryMax=1G
 
 [Install]
 WantedBy=default.target
