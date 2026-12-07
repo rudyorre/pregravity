@@ -8,7 +8,7 @@ A minimal, auditable, zero-dependency Go personal accountability & organization 
 
 * **Zero third-party dependencies:** 100% Go standard library (`CGO_ENABLED=0` static binary). Easy to read and audit top-to-bottom.
 * **Strict least-privilege boundary:** Pregravity has **no shell execution** and **no access to your source repositories**. It can only read/write its own data directory (`~/.local/share/pregravity`) for tasks, memory, daily journals, and Markdown handoff briefs.
-* **100% Antigravity ToS-compliant:** Scheduled check-ins and lightweight messaging run on your own **Gemini API key** (e.g., `gemini-3.8-flash`). When a thread needs deep coding or terminal work, Pregravity writes a clean Markdown handoff briefing (`handoffs/<id>.md`) and sends you a link to your first-party Antigravity Remote Control dashboard (`https://antigravity.google.com`) with a `/pickup <id>` command—never wrapping or proxying Antigravity OAuth tokens.
+* **100% Antigravity ToS-compliant:** Scheduled check-ins run on your **Gemini API key** (e.g., `gemini-3.8-flash`). For interactive Telegram chat, you can optionally set `telegram.backend: "agy"` to route messages through the unmodified Antigravity CLI (`agy --input-format stream-json --output-format stream-json`) in a confined workspace exposing only `pregravity mcp gravy`—never extracting OAuth tokens or proxying raw model completions. When a thread needs deep coding or terminal work, Pregravity writes a clean Markdown handoff briefing (`handoffs/<id>.md`) and sends you a link to your first-party Antigravity Remote Control dashboard (`https://antigravity.google.com`) with a `/pickup <id>` command.
 
 ## Architecture
 
@@ -68,10 +68,11 @@ systemctl --user enable --now pregravity.service
 journalctl --user -u pregravity.service -f
 ```
 
-The included unit enforces `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=%h/.local/share/pregravity`, and `MemoryMax=128M`.
+The included unit enforces `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=%h/.local/share/pregravity %h/.gemini/antigravity-cli`, and `MemoryMax=1G`.
 
 ## Optional Transports
 
 * **Telegram (recommended for mobile chat):** Long-polling (no inbound ports needed). Set `telegram.enabled: true` and your numeric chat ID in `telegram.allowed_chat_ids` in `~/.config/pregravity/config.json`, and put `PREGRAVITY_TELEGRAM_BOT_TOKEN=...` in `~/.config/pregravity/env`. Fails closed if `allowed_chat_ids` is empty.
+  * To power interactive Telegram replies with your Antigravity subscription instead of the free Gemini API (while keeping scheduled check-ins on the API), set `"backend": "agy"` under `"telegram"` and optionally `"model": "gemini-4-hydrogen-medium"` under `"antigravity"`. Pregravity spawns unmodified `agy` inside `~/.local/share/pregravity/workspace` with `tools: []`, `commandExecutionPolicy: off`, explicit deny rules on shell/file/web tools, and only `pregravity mcp gravy` allowed.
 * **ntfy.sh / Webhook:** Set `notify.ntfy_topic` (plus optional `notify.ntfy_url` / `PREGRAVITY_NTFY_TOKEN`) or `notify.webhook_url` to receive scheduled check-in push notifications.
 * **Loopback HTTP API:** Set `http.enabled: true` (restricted strictly to `127.0.0.1` / `localhost` / `[::1]`) and `PREGRAVITY_HTTP_TOKEN=...` in `env`.

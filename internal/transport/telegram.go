@@ -17,6 +17,12 @@ import (
 	"pregravity/internal/store"
 )
 
+// ChatHandler processes an interactive user turn for a session.
+// Satisfied by both *assistant.Assistant (Gemini API) and *agy.Bridge (confined Antigravity CLI).
+type ChatHandler interface {
+	HandleMessage(ctx context.Context, sessionID, userText string) (assistant.Reply, error)
+}
+
 // TelegramBot runs a zero-inbound-port long-polling Telegram bot restricted
 // strictly to an allowlist of chat IDs.
 type TelegramBot struct {
@@ -27,13 +33,13 @@ type TelegramBot struct {
 	pollSec    int
 	cfg        *config.Config
 	st         *store.Store
-	asst       *assistant.Assistant
+	asst       ChatHandler
 	httpClient *http.Client
 	logger     *slog.Logger
 }
 
 // NewTelegramBot constructs a fail-closed TelegramBot.
-func NewTelegramBot(cfg *config.Config, st *store.Store, asst *assistant.Assistant, logger *slog.Logger) (*TelegramBot, error) {
+func NewTelegramBot(cfg *config.Config, st *store.Store, asst ChatHandler, logger *slog.Logger) (*TelegramBot, error) {
 	if strings.TrimSpace(cfg.TelegramBotToken) == "" {
 		return nil, errors.New("PREGRAVITY_TELEGRAM_BOT_TOKEN is not set")
 	}
@@ -234,9 +240,23 @@ func (b *TelegramBot) handleMessage(ctx context.Context, chatID, replyToMsgID in
 	// Instant "instinct" acknowledgement while Gravy processes the turn (0 API tokens).
 	_ = b.SetReaction(ctx, chatID, replyToMsgID, "👀")
 	_ = b.SendTyping(ctx, chatID)
+	typingCtx, stopTyping := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-typingCtx.Done():
+				return
+			case <-ticker.C:
+				_ = b.SendTyping(typingCtx, chatID)
+			}
+		}
+	}()
 
 	sessionID := fmt.Sprintf("tg-%d", chatID)
 	reply, err := b.asst.HandleMessage(ctx, sessionID, text)
+	stopTyping()
 	if err != nil {
 		b.logger.Error("assistant error on telegram message", "chat_id", chatID, "err", err)
 		_ = b.SetReaction(ctx, chatID, replyToMsgID, "😢")
@@ -328,7 +348,7 @@ func (b *TelegramBot) SetReaction(ctx context.Context, chatID, messageID int64, 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return err
+		return b.redactToken(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
@@ -355,7 +375,7 @@ func (b *TelegramBot) SendTyping(ctx context.Context, chatID int64) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return err
+		return b.redactToken(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))
@@ -373,7 +393,7 @@ func (b *TelegramBot) postMessage(ctx context.Context, chatID, replyToMsgID int6
 	}
 	if replyToMsgID > 0 {
 		payload["reply_parameters"] = map[string]any{
-			"message_id":                replyToMsgID,
+			"message_id":                  replyToMsgID,
 			"allow_sending_without_reply": true,
 		}
 	}
@@ -389,7 +409,7 @@ func (b *TelegramBot) postMessage(ctx context.Context, chatID, replyToMsgID int6
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, b.redactToken(err)
 	}
 	defer resp.Body.Close()
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -407,7 +427,7 @@ func (b *TelegramBot) getUpdates(ctx context.Context, offset int64) ([]tgUpdate,
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, b.redactToken(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -421,6 +441,14 @@ func (b *TelegramBot) getUpdates(ctx context.Context, offset int64) ([]tgUpdate,
 		return nil, errors.New("telegram getUpdates returned ok=false")
 	}
 	return parsed.Result, nil
+}
+
+// redactToken strips the bot token from Go net/http URL errors before logging.
+func (b *TelegramBot) redactToken(err error) error {
+	if err == nil || b.token == "" {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), b.token, "<redacted>"))
 }
 
 func splitChunks(s string, maxLen int) []string {
