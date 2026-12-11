@@ -1,25 +1,26 @@
 [Unit]
-Description=Pregravity Personal Accountability & Antigravity Handoff Daemon
+Description=Pregravity Personal Assistant Wrapper for Google Antigravity (agy acp)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 EnvironmentFile=%h/.config/pregravity/env
 ExecStart=%h/.local/bin/pregravity daemon
 Restart=on-failure
 RestartSec=5s
 
-# Strict least-privilege hardening (Pregravity never needs shell or repo write access)
+# Least-privilege hardening (writes limited to Pregravity data, agy state, gws token cache, and browser cache)
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%h/.local/share/pregravity
+ReadWritePaths=%h/.local/share/pregravity %h/.gemini/antigravity-cli %h/.cache %h/.config/gws
 LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
-MemoryMax=128M
+MemoryMax=2G
 
 [Install]
 WantedBy=default.target

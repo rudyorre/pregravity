@@ -2,61 +2,59 @@
   <img src="assets/pregravity-wordmark-transparent.png" alt="pregravity" width="420" />
 </p>
 
-A minimal, auditable, zero-dependency Go personal accountability & organization daemon designed to run 24/7 on your devbox and hand off deep engineering work cleanly to **Google Antigravity (`agy`)**.
+A minimal, zero-dependency Go Telegram frontend and trigger daemon built around the unmodified **Google Antigravity CLI (`agy acp`)** — giving you a persistent, evolving personal AI assistant on your phone with zero external API fees.
 
 ## Why Pregravity?
 
-* **Zero third-party dependencies:** 100% Go standard library (`CGO_ENABLED=0` static binary). Easy to read and audit top-to-bottom.
-* **Strict least-privilege boundary:** Pregravity has **no shell execution** and **no access to your source repositories**. It can only read/write its own data directory (`~/.local/share/pregravity`) for tasks, memory, daily journals, and Markdown handoff briefs.
-* **100% Antigravity ToS-compliant:** Scheduled check-ins and lightweight messaging run on your own **Gemini API key** (e.g., `gemini-3.8-flash`). When a thread needs deep coding or terminal work, Pregravity writes a clean Markdown handoff briefing (`handoffs/<id>.md`) and sends you a link to your first-party Antigravity Remote Control dashboard (`https://antigravity.google.com`) with a `/pickup <id>` command—never wrapping or proxying Antigravity OAuth tokens.
+* **Zero third-party Go dependencies:** 100% Go standard library (`CGO_ENABLED=0` static binary). Easy to audit end-to-end.
+* **100% Antigravity ToS-compliant:** Wraps the unmodified `agy acp` runtime as a third-party UI (explicitly permitted under [Antigravity ToS Section 6](https://antigravity.google/terms)) using supported hooks, custom agents, skills, and MCP servers. Never extracts OAuth tokens or proxies raw completions.
+* **Feels like a real personal assistant:** One living Antigravity thread per Telegram chat with native auto-compaction, curated evolving memory (`USER.md`, `MEMORY.md`, searchable daily journals), photo & voice-note input, headless browser research (`chrome-devtools-mcp`), Google Calendar / Tasks / Docs via your installed `gws` skills, and durable user-requested reminders & watchers (`triggers.json`, starts empty — zero nagging).
+* **Telegram inline guardrails:** A built-in `PreToolUse` hook auto-approves safe research/read-only calls, hard-denies credential paths and destructive shell commands, and pops up Telegram inline **`[Allow]` / `[Deny]`** buttons before calendar/task/doc mutations or arbitrary shell commands.
 
 ## Architecture
 
 ```
-  [Cron Check-ins / Telegram / CLI]
-                 │
-                 ▼
-       ┌───────────────────┐
-       │    pregravity     │  (Gemini Flash API · NO shell · confined to data_dir)
-       │ tasks · memory ·  │
-       │ journal · handoff │
-       └─────────┬─────────┘
-                 │ writes handoffs/<id>.md
-                 ▼
-     ~/.../pregravity/handoffs/  ◄─── /pickup <id> ───  Antigravity (agy remote-control)
-                 │                                       (full sub · native approvals)
-                 └── reads <id>.done.md ◄─────────────── writes closing summary
+  [Telegram (text / photo / voice / inline Allow-Deny)]
+                         │
+                         ▼
+               ┌───────────────────┐
+               │    pregravity     │  (zero-dep Go · ACP JSON-RPC · triggers.json)
+               └─────────┬─────────┘
+                         │ stdio JSON-RPC (agy acp --agent gravy)
+                         ▼
+               ┌───────────────────┐
+               │  Antigravity CLI  │  (your sub · auto-compaction · skills)
+               │  + PreToolUse     │  ──► pregravity mcp assistant (USER.md / MEMORY.md / triggers)
+               │  + SessionStart   │  ──► hearsay MCP / chrome-devtools MCP / gws CLI
+               └───────────────────┘
 ```
 
 ## Quick Start
 
 ```bash
-# 1. Build & install binary to ~/.local/bin/pregravity (zero C/make dependencies)
+# 1. Build & install binary to ~/.local/bin/pregravity
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~/.local/bin/pregravity ./cmd/pregravity
 
-# 2. Initialize config, 0600 env template, data dir, and the /pickup Antigravity skill
+# 2. Initialize config, 0600 env template, USER.md/MEMORY.md, and /pickup skill
 pregravity init
 
-# 3. Add your GEMINI_API_KEY (from https://aistudio.google.com/apikey)
-$EDITOR ~/.config/pregravity/env
+# 3. Add PREGRAVITY_TELEGRAM_BOT_TOKEN to ~/.config/pregravity/env
+#    and set telegram.enabled=true + telegram.allowed_chat_ids in ~/.config/pregravity/config.json
 
-# 4. Verify setup
+# 4. Verify setup (agy, browser libs, gws, Telegram)
 pregravity doctor
-
-# 5. Try interactive CLI chat (or local zero-token commands)
-pregravity tasks add --priority high --due tomorrow "Ship v0.1 of pregravity"
-pregravity chat
 ```
 
-## Commands
+## Telegram Commands
 
-* `pregravity init` — creates `~/.config/pregravity/config.json`, `~/.config/pregravity/env` (`0600`), `~/.local/share/pregravity/`, and installs `~/.gemini/config/skills/pickup/SKILL.md`.
-* `pregravity daemon` — runs the cron scheduler + optional Telegram long-poller, ntfy/webhook notifications, and loopback HTTP API.
-* `pregravity chat [-s session] [-p "prompt"]` — interactive terminal chat or one-shot prompt.
-* `pregravity tasks [list|add|done|snooze]` — manage tasks locally with zero API calls.
-* `pregravity handoffs [list|create|show|done]` — inspect or stage Antigravity handoffs locally.
-* `pregravity install-skill` — installs the `/pickup` Antigravity skill.
-* `pregravity doctor` — checks config, secret file permissions, data dir, `/pickup` skill, and `agy remote-control` status.
+* Just chat naturally, send a **photo** (flyer, receipt, screenshot), or drop a **voice note**.
+* `/cancel` — stop the currently running turn.
+* `/compact` — compact the active Antigravity thread now.
+* `/new` — start a fresh thread (`USER.md` and `MEMORY.md` reload automatically via `SessionStart` hook).
+* `/model [slug]` — inspect or switch active model (e.g. `/model gemini-4-neon-medium`).
+* `/triggers` — list active reminders & recurring watchers.
+* `/memory` — inspect `USER.md` & `MEMORY.md`.
+* `/handoffs` / `/handoff <title> | <goal>` — manage deep coding handoffs (`/pickup <id>`).
 
 ## Running as a Hardened Systemd User Service
 
@@ -67,11 +65,3 @@ systemctl --user daemon-reload
 systemctl --user enable --now pregravity.service
 journalctl --user -u pregravity.service -f
 ```
-
-The included unit enforces `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=%h/.local/share/pregravity`, and `MemoryMax=128M`.
-
-## Optional Transports
-
-* **Telegram (recommended for mobile chat):** Long-polling (no inbound ports needed). Set `telegram.enabled: true` and your numeric chat ID in `telegram.allowed_chat_ids` in `~/.config/pregravity/config.json`, and put `PREGRAVITY_TELEGRAM_BOT_TOKEN=...` in `~/.config/pregravity/env`. Fails closed if `allowed_chat_ids` is empty.
-* **ntfy.sh / Webhook:** Set `notify.ntfy_topic` (plus optional `notify.ntfy_url` / `PREGRAVITY_NTFY_TOKEN`) or `notify.webhook_url` to receive scheduled check-in push notifications.
-* **Loopback HTTP API:** Set `http.enabled: true` (restricted strictly to `127.0.0.1` / `localhost` / `[::1]`) and `PREGRAVITY_HTTP_TOKEN=...` in `env`.
