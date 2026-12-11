@@ -9,93 +9,43 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"pregravity/internal/mcp"
 )
 
-// Schedule defines a recurring accountability or briefing check-in.
-type Schedule struct {
-	Name    string `json:"name"`
-	Cron    string `json:"cron"`
-	Prompt  string `json:"prompt"`
-	Enabled bool   `json:"enabled"`
-}
-
-// TelegramConfig configures the long-polling Telegram transport.
-// The bot token itself is read from PREGRAVITY_TELEGRAM_BOT_TOKEN (never stored in JSON).
+// TelegramConfig configures the long-polling Telegram frontend.
+// The bot token is read strictly from PREGRAVITY_TELEGRAM_BOT_TOKEN (never stored in JSON).
 type TelegramConfig struct {
 	Enabled        bool    `json:"enabled"`
 	AllowedChatIDs []int64 `json:"allowed_chat_ids"`
 	PollTimeoutSec int     `json:"poll_timeout_sec"`
 }
 
-// NotifyConfig configures optional push notification delivery (ntfy or webhook).
-type NotifyConfig struct {
-	NtfyURL    string `json:"ntfy_url,omitempty"`
-	NtfyTopic  string `json:"ntfy_topic,omitempty"`
-	WebhookURL string `json:"webhook_url,omitempty"`
-}
-
-// HTTPConfig configures an optional loopback-only local HTTP control API.
-// If enabled, PREGRAVITY_HTTP_TOKEN must be set in the environment.
-type HTTPConfig struct {
-	Enabled bool   `json:"enabled"`
-	Listen  string `json:"listen"`
-}
-
-// AntigravityConfig stores metadata used to build handoff instructions.
-// Pregravity never invokes Antigravity OAuth or proxies subscription tokens.
+// AntigravityConfig configures the unmodified Antigravity CLI (`agy acp`) harness
+// and handoff metadata for escalating deep coding tasks to full Antigravity workspaces.
 type AntigravityConfig struct {
+	Binary       string `json:"binary,omitempty"`           // path to agy binary (auto-detected if empty)
+	Model        string `json:"model,omitempty"`            // default model slug (default: gemini-4-hydrogen-medium)
+	TurnTimeout  int    `json:"turn_timeout_sec,omitempty"` // per-turn timeout in seconds (default: 300s)
+	Sandbox      bool   `json:"sandbox"`                    // run agy acp with --sandbox
 	DashboardURL string `json:"dashboard_url"`
 	InstanceName string `json:"instance_name"`
 	PickupSkill  string `json:"pickup_skill"`
 }
 
-// QuotaConfig controls client-side Gemini API free-tier / daily budget tracking.
-// Google's Gemini API does not expose remaining RPD in response headers; enter
-// your live cap from https://aistudio.google.com/rate-limit (or via `pregravity quota set-limit <N>`).
-type QuotaConfig struct {
-	DailyRequestLimit int            `json:"daily_request_limit"`
-	ModelDailyLimits  map[string]int `json:"model_daily_limits,omitempty"`
-	WarnAtPercent     int            `json:"warn_at_percent"`
+// BrowserConfig configures optional headless browser automation via chrome-devtools-mcp.
+type BrowserConfig struct {
+	Enabled        bool   `json:"enabled"`
+	ExecutablePath string `json:"executable_path,omitempty"` // auto-detected (Chrome / Playwright headless shell) if empty
 }
 
-// LimitForModel returns the configured daily request limit for model (0 if unset).
-func (q QuotaConfig) LimitForModel(model string) int {
-	if q.ModelDailyLimits != nil {
-		if v := q.ModelDailyLimits[model]; v > 0 {
-			return v
-		}
-	}
-	if q.DailyRequestLimit > 0 {
-		return q.DailyRequestLimit
-	}
-	return 0
-}
-
-// Config is the top-level Pregravity configuration.
+// Config is the top-level Pregravity v2 configuration.
 type Config struct {
 	DataDir          string            `json:"data_dir"`
 	Timezone         string            `json:"timezone"`
-	Model            string            `json:"model"`
-	FallbackModels   []string          `json:"fallback_models,omitempty"`
-	APIBaseURL       string            `json:"api_base_url"`
-	MaxHistoryTurns  int               `json:"max_history_turns"`
-	MaxToolRounds    int               `json:"max_tool_rounds"`
-	RequestTimeout   int               `json:"request_timeout_sec"`
-	DueLeadMinutes   int               `json:"due_lead_minutes"`
 	Persona          string            `json:"persona"`
-	Quota            QuotaConfig       `json:"quota"`
 	Antigravity      AntigravityConfig `json:"antigravity"`
+	Browser          BrowserConfig     `json:"browser"`
 	Telegram         TelegramConfig    `json:"telegram"`
-	Notify           NotifyConfig      `json:"notify"`
-	HTTP             HTTPConfig         `json:"http"`
-	Schedules        []Schedule         `json:"schedules"`
-	MCPServers       []mcp.ServerConfig `json:"mcp_servers,omitempty"`
-	GeminiAPIKey     string             `json:"-"`
 	TelegramBotToken string            `json:"-"`
-	NtfyToken        string            `json:"-"`
-	HTTPToken        string            `json:"-"`
 }
 
 // DefaultConfigDir returns ~/.config/pregravity.
@@ -132,63 +82,35 @@ func DefaultEnvPath() string {
 	return filepath.Join(DefaultConfigDir(), "env")
 }
 
-// Default returns a safe, sensible baseline configuration.
+// DefaultPersona is the personal assistant voice (never a nagging accountability bot).
+const DefaultPersona = "You are Gravy, a sharp, warm, resourceful personal assistant running on Pregravity over Telegram. Help with research, travel and flights, calendar, tasks, docs, reminders, and quick questions on the go. Evolve over time by remembering preferences and context cleanly in USER.md and MEMORY.md. Be concise, natural, and direct — never nag or fabricate tool results."
+
+// Default returns a sensible baseline v2 configuration.
 func Default() *Config {
 	return &Config{
-		DataDir:         DefaultDataDir(),
-		Timezone:        "Local",
-		Model:           "gemini-3.8-flash",
-		FallbackModels:  []string{"gemini-3.1-flash-lite"},
-		APIBaseURL:      "https://generativelanguage.googleapis.com/v1beta",
-		MaxHistoryTurns: 24,
-		MaxToolRounds:   6,
-		RequestTimeout:  45,
-		DueLeadMinutes:  15,
-		Persona:         "You are Pregravity, a sharp, concise personal executive assistant and accountability partner. Keep the user organized, direct, and honest about commitments. Never fabricate tool results. When a request requires code changes, shell access, or deep engineering work, package a clean handoff for Antigravity via create_handoff instead of pretending you can touch the repo.",
-		Quota: QuotaConfig{
-			DailyRequestLimit: 0,
-			ModelDailyLimits:  map[string]int{},
-			WarnAtPercent:     80,
-		},
+		DataDir:  DefaultDataDir(),
+		Timezone: "Local",
+		Persona:  DefaultPersona,
 		Antigravity: AntigravityConfig{
+			Model:        "gemini-4-hydrogen-medium",
+			TurnTimeout:  300,
+			Sandbox:      false,
 			DashboardURL: "https://antigravity.google.com",
 			InstanceName: "devbox",
 			PickupSkill:  "/pickup",
+		},
+		Browser: BrowserConfig{
+			Enabled: true,
 		},
 		Telegram: TelegramConfig{
 			Enabled:        false,
 			AllowedChatIDs: []int64{},
 			PollTimeoutSec: 30,
 		},
-		HTTP: HTTPConfig{
-			Enabled: false,
-			Listen:  "127.0.0.1:8787",
-		},
-		Schedules: []Schedule{
-			{
-				Name:    "morning-brief",
-				Cron:    "0 9 * * 1-5",
-				Prompt:  "Run my morning preflight check: review open tasks and overdue commitments, note any completed Antigravity handoffs, and give me a crisp top-3 focus plan for today.",
-				Enabled: true,
-			},
-			{
-				Name:    "afternoon-checkin",
-				Cron:    "0 14 * * 1-5",
-				Prompt:  "Quick afternoon drift check: look at today's open tasks and journal notes, ask me directly about anything slipping, and keep it to 3-4 short bullets.",
-				Enabled: true,
-			},
-			{
-				Name:    "evening-wrap",
-				Cron:    "0 18 * * 1-5",
-				Prompt:  "Evening wrap-up: summarize what got done today, flag unresolved commitments to carry forward or drop, and ask if anything should be queued as an Antigravity handoff for tomorrow.",
-				Enabled: true,
-			},
-		},
 	}
 }
 
-// LoadEnvFile reads KEY=VALUE pairs from an env file and sets them only if not
-// already present in the process environment.
+// LoadEnvFile reads KEY=VALUE pairs from an env file without overwriting existing env vars.
 func LoadEnvFile(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -211,8 +133,7 @@ func LoadEnvFile(path string) error {
 			continue
 		}
 		k = strings.TrimSpace(k)
-		v = strings.TrimSpace(v)
-		v = strings.Trim(v, `"'`)
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
 		if k == "" {
 			continue
 		}
@@ -223,13 +144,11 @@ func LoadEnvFile(path string) error {
 	return scanner.Err()
 }
 
-// Load reads config from path, overlays secrets from environment, and validates it.
+// Load reads config from path, overlays secrets from environment, and validates invariants.
 func Load(path string) (*Config, error) {
 	if path == "" {
 		path = DefaultConfigPath()
 	}
-
-	// Best-effort load sibling env file next to config.json.
 	_ = LoadEnvFile(filepath.Join(filepath.Dir(path), "env"))
 
 	cfg := Default()
@@ -248,23 +167,15 @@ func Load(path string) (*Config, error) {
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	if cfg.Model == "" {
-		cfg.Model = "gemini-3.8-flash"
+	if strings.TrimSpace(cfg.Persona) == "" {
+		cfg.Persona = DefaultPersona
 	}
-	if cfg.APIBaseURL == "" {
-		cfg.APIBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+	cfg.Antigravity.Binary = expandHome(strings.TrimSpace(cfg.Antigravity.Binary))
+	if strings.TrimSpace(cfg.Antigravity.Model) == "" {
+		cfg.Antigravity.Model = "gemini-4-hydrogen-medium"
 	}
-	if cfg.MaxHistoryTurns <= 0 {
-		cfg.MaxHistoryTurns = 24
-	}
-	if cfg.MaxToolRounds <= 0 {
-		cfg.MaxToolRounds = 6
-	}
-	if cfg.RequestTimeout <= 0 {
-		cfg.RequestTimeout = 45
-	}
-	if cfg.Telegram.PollTimeoutSec <= 0 {
-		cfg.Telegram.PollTimeoutSec = 30
+	if cfg.Antigravity.TurnTimeout <= 0 {
+		cfg.Antigravity.TurnTimeout = 300
 	}
 	if cfg.Antigravity.DashboardURL == "" {
 		cfg.Antigravity.DashboardURL = "https://antigravity.google.com"
@@ -272,12 +183,12 @@ func Load(path string) (*Config, error) {
 	if cfg.Antigravity.PickupSkill == "" {
 		cfg.Antigravity.PickupSkill = "/pickup"
 	}
+	cfg.Browser.ExecutablePath = expandHome(strings.TrimSpace(cfg.Browser.ExecutablePath))
+	if cfg.Telegram.PollTimeoutSec <= 0 {
+		cfg.Telegram.PollTimeoutSec = 30
+	}
 
-	// Load secrets exclusively from environment variables.
-	cfg.GeminiAPIKey = firstEnv("PREGRAVITY_GEMINI_API_KEY", "GEMINI_API_KEY")
-	cfg.TelegramBotToken = os.Getenv("PREGRAVITY_TELEGRAM_BOT_TOKEN")
-	cfg.NtfyToken = os.Getenv("PREGRAVITY_NTFY_TOKEN")
-	cfg.HTTPToken = os.Getenv("PREGRAVITY_HTTP_TOKEN")
+	cfg.TelegramBotToken = strings.TrimSpace(os.Getenv("PREGRAVITY_TELEGRAM_BOT_TOKEN"))
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -310,32 +221,15 @@ func (c *Config) Location() (*time.Location, error) {
 	return time.LoadLocation(c.Timezone)
 }
 
-// Validate checks structural and security invariants.
+// Validate checks structural and fail-closed security invariants.
 func (c *Config) Validate() error {
 	if _, err := c.Location(); err != nil {
 		return fmt.Errorf("invalid timezone %q: %w", c.Timezone, err)
 	}
-	if c.Telegram.Enabled {
-		if len(c.Telegram.AllowedChatIDs) == 0 {
-			return errors.New("telegram.enabled is true, but telegram.allowed_chat_ids is empty (fail-closed for security)")
-		}
-	}
-	if c.HTTP.Enabled {
-		host := c.HTTP.Listen
-		if !strings.HasPrefix(host, "127.0.0.1:") && !strings.HasPrefix(host, "localhost:") && !strings.HasPrefix(host, "[::1]:") {
-			return fmt.Errorf("http.listen must bind to loopback (127.0.0.1 / localhost / [::1]), got %q", host)
-		}
+	if c.Telegram.Enabled && len(c.Telegram.AllowedChatIDs) == 0 {
+		return errors.New("telegram.enabled is true, but telegram.allowed_chat_ids is empty (fail-closed for security)")
 	}
 	return nil
-}
-
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func expandHome(p string) string {
